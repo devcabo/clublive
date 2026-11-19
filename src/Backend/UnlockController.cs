@@ -8,6 +8,7 @@ namespace ClubLive.Backend
     /// O Discord decide a regiao quando a sessao comeca (ao abrir ou recarregar).
     /// Entao: liga a VPN -> abre/recarrega o Discord -> desliga a VPN. Depois disso
     /// camera, transmissao e lives dos outros funcionam a sessao inteira sem VPN.
+    /// Regra de seguranca: nunca fecha o Discord enquanto ele esta iniciando.
     /// </summary>
     public class UnlockController
     {
@@ -20,45 +21,77 @@ namespace ClubLive.Backend
             if (h != null) h(msg);
         }
 
-        /// <summary>Abre o Discord ja liberado (se estiver fechado) ou libera o que esta aberto.</summary>
         public bool Unlock()
         {
             Tell("Liberando vídeo do Discord...");
+
+            // Discord abrindo agora ou escondido na bandeja: espera/mostra, nunca mata
+            if (DiscordUi.IsRunning && !DiscordUi.IsReady())
+            {
+                Logger.Info("Discord ainda abrindo, aguardando...");
+                if (!DiscordUi.WaitReady(20) && DiscordUi.Root() == null) { DiscordUi.ShowWindow(); DiscordUi.WaitReady(40); }
+            }
+
             string callBefore = DiscordUi.GetCall().Channel;   // para refazer a conexao depois
             if (!VpnService.Connect())
             {
                 VpnService.Disconnect();
-                Tell("Não consegui ligar a VPN.");
+                Tell("Não consegui ligar a VPN. Abra o Windscribe e confira se está logado.");
                 return false;
             }
+
             bool ok = false;
+            bool? inTunnel = null;
             try
             {
-                if (DiscordUi.Root() != null)
+                if (!DiscordUi.IsRunning)
                 {
+                    Logger.Info("Abrindo o Discord pela VPN...");
+                    DiscordUi.Start();
+                    ok = DiscordUi.WaitReady(120) && DiscordUi.WaitUnblocked(8);
+                }
+                else
+                {
+                    if (DiscordUi.Root() == null) { DiscordUi.ShowWindow(); DiscordUi.WaitReady(30); }   // estava na bandeja
                     Logger.Info("Recarregando o Discord pela VPN (você continua na call)...");
-                    DiscordUi.Reload();
-                    ok = DiscordUi.WaitReloaded(40) && DiscordUi.WaitUnblocked(8);
+                    ok = ReloadAndWait();
+                    if (!ok && !DiscordUi.IsReady())
+                    {
+                        Logger.Info("O Discord travou carregando. Recarregando de novo pela VPN...");
+                        ok = ReloadAndWait();
+                    }
                 }
-                if (!ok)
-                {
-                    Logger.Info(DiscordUi.IsRunning ? "Reiniciando o Discord pela VPN..." : "Abrindo o Discord pela VPN...");
-                    if (DiscordUi.IsRunning) DiscordUi.Restart(); else DiscordUi.Start();
-                    ok = DiscordUi.WaitReady(90) && DiscordUi.WaitUnblocked(8);
-                }
+                if (!ok) inTunnel = DiscordUi.TrafficInTunnel(VpnService.TunnelAddress());
             }
             finally
             {
+                // Nunca desligar a VPN com o Discord no meio do carregamento: ele trava em branco.
+                if (DiscordUi.IsRunning && !DiscordUi.IsReady())
+                {
+                    Logger.Info("Esperando o Discord terminar de carregar antes de desligar a VPN...");
+                    DiscordUi.WaitReady(90);
+                }
                 VpnService.Disconnect();
             }
+
             if (ok && callBefore != null)
             {
                 // A VPN ligou/desligou no meio da call: sair e voltar refaz a conexao e tira o lag.
                 Thread.Sleep(1500);
                 DiscordUi.RejoinCall(callBefore);
             }
-            Tell(ok ? "Vídeo liberado ✓ VPN desligada." : "Não liberou. Confira o Split Tunneling do Windscribe.");
+
+            if (ok) Tell("Vídeo liberado ✓ VPN desligada.");
+            else if (inTunnel == false) Tell("O Discord não passa pela VPN: desligue o Split Tunneling no Windscribe.");
+            else Tell("Não consegui liberar. Tente \"Liberar vídeo agora\" no menu.");
             return ok;
+        }
+
+        static bool ReloadAndWait()
+        {
+            if (!DiscordUi.Reload()) return false;
+            if (!DiscordUi.WaitReloadStarted(15)) Thread.Sleep(3000);
+            return DiscordUi.WaitReady(90) && DiscordUi.WaitUnblocked(8);
         }
 
         bool EnsureUnlocked()

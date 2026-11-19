@@ -61,6 +61,7 @@ namespace ClubLive.Backend
         {
             Logger.Info("Desligando VPN...");
             Run("disconnect", 30000);
+            Run("firewall off", 10000);   // garante que o firewall do Windscribe nao fique cortando a internet
             Logger.Info("VPN desligada.");
             Raise(VpnState.Off);
         }
@@ -70,6 +71,20 @@ namespace ClubLive.Backend
             foreach (string line in Run("status", 10000).Split('\n'))
                 if (line.StartsWith("Connection:")) return line.Substring(11).Trim();
             return "";
+        }
+
+        /// <summary>IP do adaptador da VPN (para conferir se o Discord passa por ela).</summary>
+        public static string TunnelAddress()
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.Name.IndexOf("Windscribe", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    ni.Description.IndexOf("Windscribe", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                    if (a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return a.Address.ToString();
+            }
+            return null;
         }
 
         public static bool IsConnected()

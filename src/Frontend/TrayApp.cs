@@ -34,6 +34,8 @@ namespace ClubLive.Frontend
         int polling;
         VpnState vpn = VpnState.Off;
         DateTime lastAutoFix = DateTime.MinValue;
+        volatile bool autoFixPaused;   // pausa o automatico depois de uma falha (evita ciclo)
+        DateTime blankSince = DateTime.MinValue;   // Discord aberto mas travado em branco
 
         public TrayApp(Settings settings)
         {
@@ -50,7 +52,7 @@ namespace ClubLive.Frontend
             menu.Font = new Font("Segoe UI", 9.5f);
             var title = new ToolStripMenuItem("ClubLive") { Enabled = false, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
             miStatus = new ToolStripMenuItem("Pronto") { Enabled = false };
-            var miUnlock = new ToolStripMenuItem("Liberar vídeo agora", null, (s, e) => Run(() => controller.Unlock()));
+            var miUnlock = new ToolStripMenuItem("Liberar vídeo agora", null, (s, e) => Run(() => UnlockAndTrack()));
             var miCam = new ToolStripMenuItem("Abrir câmera", null, (s, e) => Run(controller.Camera));
             var miStream = new ToolStripMenuItem("Transmitir tela", null, (s, e) => Run(controller.Stream));
             miWatch = new ToolStripMenuItem("Entrar na live de...");
@@ -91,8 +93,16 @@ namespace ClubLive.Frontend
             watcher.Start();
             poll = new System.Threading.Timer(_ => Poll(), null, 1500, 2000);
 
-            Logger.Info("ClubLive iniciado.");
-            if (settings.OpenDiscord && !DiscordUi.IsRunning) Run(() => controller.Unlock());
+            Logger.Info("ClubLive " + Application.ProductVersion + " iniciado.");
+            if (settings.OpenDiscord && !DiscordUi.IsRunning) Run(() => UnlockAndTrack());
+        }
+
+        /// <summary>Libera; se falhar, pausa o automatico ate a proxima tentativa manual que der certo.</summary>
+        void UnlockAndTrack()
+        {
+            bool ok = controller.Unlock();
+            autoFixPaused = !ok;
+            if (!ok) Logger.Info("Liberação automática pausada. Use \"Liberar vídeo agora\" depois de corrigir.");
         }
 
         ToolStripMenuItem Check(string text, bool value, Action<bool> set)
@@ -126,11 +136,26 @@ namespace ClubLive.Frontend
                 var st = DiscordUi.GetCall();
                 snap = st;
                 UI(UpdateIcon);
-                if (settings.AutoFix && st.IsBlocked && !busy && DateTime.Now - lastAutoFix > AutoFixCooldown)
+
+                // Discord com janela aberta mas em branco ha mais de 45 s: recarrega pela VPN
+                bool blank = DiscordUi.Root() != null && !DiscordUi.IsReady();
+                if (!blank) blankSince = DateTime.MinValue;
+                else if (blankSince == DateTime.MinValue) blankSince = DateTime.Now;
+                else if (settings.AutoFix && !autoFixPaused && !busy && DateTime.Now - blankSince > TimeSpan.FromSeconds(45))
+                {
+                    blankSince = DateTime.MinValue;
+                    lastAutoFix = DateTime.Now;
+                    Logger.Info("Discord travado carregando.");
+                    Run(() => UnlockAndTrack());
+                    return;
+                }
+                // so age com o Discord ja carregado, e no maximo uma tentativa automatica seguida
+                if (settings.AutoFix && !autoFixPaused && st.IsBlocked && !busy && DiscordUi.IsReady()
+                    && DateTime.Now - lastAutoFix > AutoFixCooldown)
                 {
                     lastAutoFix = DateTime.Now;
                     Logger.Info("Bloqueio detectado.");
-                    Run(() => controller.Unlock());
+                    Run(() => UnlockAndTrack());
                 }
             }
             catch { }

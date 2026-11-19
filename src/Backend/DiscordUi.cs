@@ -66,7 +66,8 @@ namespace ClubLive.Backend
             {
                 try
                 {
-                    if (p.MainWindowHandle != IntPtr.Zero)
+                    // ignora a janelinha de inicializacao ("Discord Updater")
+                    if (p.MainWindowHandle != IntPtr.Zero && p.MainWindowTitle.IndexOf("Updater", StringComparison.OrdinalIgnoreCase) < 0)
                     {
                         hwnd = p.MainWindowHandle;
                         discordPid = p.Id;
@@ -405,54 +406,89 @@ namespace ClubLive.Backend
             Process.Start(UpdateExe, "--processStart Discord.exe");
         }
 
-        public static void Restart()
-        {
-            foreach (var p in Process.GetProcessesByName("Discord")) { try { p.Kill(); } catch { } }
-            Thread.Sleep(1000);
-            Start();
-        }
 
         /// <summary>Recarrega a interface (Ctrl+R): nova sessao no Discord, mas continua na call.</summary>
-        public static void Reload()
+        static string docBeforeReload;
+
+        static string DocumentId()
+        {
+            try
+            {
+                var root = Root();
+                if (root == null) return null;
+                var d = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+                return d == null ? null : string.Join(",", d.GetRuntimeId());
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Envia Ctrl+R para o Discord (recarrega a interface; continua na call).</summary>
+        public static bool Reload()
         {
             BringToFront();
             Thread.Sleep(400);
+            if (!IsForeground()) { BringToFront(); Thread.Sleep(600); }
+            if (!IsForeground()) { Logger.Info("Não consegui trazer o Discord para frente."); return false; }
+            docBeforeReload = DocumentId();
             System.Windows.Forms.SendKeys.SendWait("^r");
+            return true;
         }
 
-        static int CountNamed(out bool ready)
-        {
-            var prof = new Regex(Rx.Profile, RegexOptions.IgnoreCase);
-            var all = All();
-            ready = false;
-            foreach (var e in all) if (prof.IsMatch(NameOf(e))) { ready = true; break; }
-            return all.Count;
-        }
-
-        /// <summary>Espera o Discord carregar (painel do usuario visivel).</summary>
-        public static bool WaitReady(int seconds)
+        /// <summary>Confirma que o Ctrl+R comecou: a pagina e trocada por uma nova.</summary>
+        public static bool WaitReloadStarted(int seconds)
         {
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed.TotalSeconds < seconds)
             {
-                bool ready;
-                if (CountNamed(out ready) > 120 && ready) return true;
-                Thread.Sleep(700);
+                string id = DocumentId();
+                if ((id != null && id != docBeforeReload) || All().Count < 60) return true;
+                Thread.Sleep(250);
             }
             return false;
         }
+        /// <summary>Mostra a janela do Discord se ele estiver escondido na bandeja.</summary>
+        public static void ShowWindow()
+        {
+            Start();   // com o Discord ja aberto, o Update.exe so traz a janela de volta
+        }
 
-        /// <summary>Espera o Ctrl+R comecar (a interface esvazia) e depois carregar de novo.</summary>
-        public static bool WaitReloaded(int seconds)
+        /// <summary>As conexoes do Discord estao passando pelo tunel da VPN? (detecta Split Tunneling)</summary>
+        public static bool? TrafficInTunnel(string tunnelIp)
+        {
+            if (string.IsNullOrEmpty(tunnelIp)) return null;
+            try
+            {
+                var psi = new ProcessStartInfo("powershell.exe",
+                    "-NoProfile -Command \"Get-NetTCPConnection -State Established -OwningProcess (Get-Process Discord).Id -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalAddress\"")
+                { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(15000);
+                    if (o.Trim().Length == 0) return null;
+                    return o.Contains(tunnelIp);
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Discord aberto e carregado (interface completa, em qualquer idioma).</summary>
+        public static bool IsReady()
+        {
+            return All().Count > 150;
+        }
+
+        /// <summary>Espera o Discord carregar por completo. Nunca fecha o Discord.</summary>
+        public static bool WaitReady(int seconds)
         {
             var sw = Stopwatch.StartNew();
-            while (sw.Elapsed.TotalSeconds < 6)
+            int ok = 0;
+            while (sw.Elapsed.TotalSeconds < seconds)
             {
-                bool ready;
-                if (CountNamed(out ready) < 60 || !ready) break;
-                Thread.Sleep(300);
+                if (IsReady()) { if (++ok >= 2) return true; } else ok = 0;
+                Thread.Sleep(800);
             }
-            return WaitReady(seconds);
+            return false;
         }
 
         /// <summary>
