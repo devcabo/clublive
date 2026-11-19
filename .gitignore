@@ -1,0 +1,7 @@
+# dados pessoais gerados ao usar (nunca publicar)
+logs/
+config/
+
+# binarios e pacotes (vao como Release, nao no codigo)
+*.exe
+dist/
