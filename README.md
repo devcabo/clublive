@@ -1,6 +1,17 @@
+<div align="center">
+
 # ClubLive
 
-Libera câmera e transmissão do Discord usando a VPN do Windscribe só pelo tempo necessário.
+Libera câmera, transmissão e lives dos amigos no Discord usando a VPN do Windscribe só pelo tempo necessário.
+
+<a href="https://github.com/devcabo/clublive/releases/latest/download/ClubLive-amigos.zip">
+  <img src="https://img.shields.io/badge/Baixar%20ClubLive-Windows-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Baixar ClubLive" height="48">
+</a>
+
+<sub>Extraia o .zip e leia o <code>COMO-USAR.txt</code> · Precisa do <a href="https://windscribe.com/download">Windscribe</a> (grátis)</sub>
+
+</div>
+
 Não modifica o Discord: lê a tela dele pela acessibilidade do Windows (UI Automation).
 
 ## Como funciona
